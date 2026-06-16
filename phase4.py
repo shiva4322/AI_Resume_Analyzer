@@ -153,4 +153,24 @@ def embed_text(text_value:str) -> list[float]:
     norm = math.sqrt(float(np.dot(vector, vector)))
     if norm == 0:
         return [0.0]
-    print(len[round(float(value / norm), 6)])
+    print(len([round(float(value / norm), 6) for value in vector]))
+
+    return [round(float(value / norm), 6) for value in vector]
+
+def cosine_similarity(left: list[float], right: list[float]) -> float:
+    left_vector = np.array(left, dtype=float)
+    right_vector = np.array(right, dtype=float)
+    denominator = float(np.linalg.norm(left_vector) * np.linalg.norm(right_vector))
+
+    if denominator == 0:
+        return 0.0
+    print(round(float(np.dot(left_vector, right_vector)/denominator), 4))
+    return round(float(np.dot(left_vector, right_vector)/denominator), 4)
+
+def score_resume(
+        resume_txt: str,
+        job_description: str,
+        matched_skills: list[str],
+        jd_skills: set[str],
+        semantic_similarity: float,
+) -> dict[str, float]:

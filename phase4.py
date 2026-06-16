@@ -62,4 +62,95 @@ class Analysis(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 class ScoreBreakdown(BaseModel):
-    skill_match =
+    skill_match = float
+    semantic_similarity: float
+    experience_relevance: float
+    formatting_completeness: float
+    final_score: float
+
+class AnalysisResponse(BaseModel):
+    id:int
+    resume_filename:str
+    match_score:int
+    semantic_similarity:float
+    matched_skills:list[str]
+    missing_skills:list[str]
+    suggestions:list[str]
+    score_breakdown:ScoreBreakdown
+    created_at:datetime
+
+    model_config = {"from_attributes": True}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    yield
+
+
+app = FastAPI(title="AI Resume Analyzer - Phase 3", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+SKILL_ALIASES = {
+    "Python": ["python"],
+    "SQL": ["sql"],
+    "PostgreSQL": ["postgresql", "postgres"],
+    "FastAPI": ["fastapi", "fast api"],
+    "REST API": ["rest api", "restful"],
+    "Docker": ["docker"],
+    "AWS": ["aws"],
+    "Git": ["git", "github"],
+    "NLP": ["nlp", "natural language processing"],
+}
+
+
+
+
+def clean_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace("\x00", " ")).strip()
+
+
+def extract_skills(text: str) -> list[str]:
+    normalized = clean_text(text).lower()
+    found: set[str] = set()
+    for skill, aliases in SKILL_ALIASES.items():
+        for alias in aliases:
+            pattern = r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])"
+            if re.search(pattern, normalized):
+                found.add(skill)
+                break
+    return sorted(found)
+
+
+async def parse_resume(resume: UploadFile) -> str:
+    filename = resume.filename or "resume"
+    extension = Path(filename).suffix.lower()
+    content = await resume.read()
+    if extension not in {".txt", ".pdf"}:
+        raise HTTPException(status_code=400, detail="Only TXT and PDF files are supported.")
+    if not content:
+        raise HTTPException(status_code=400, detail="Resume file is empty.")
+    if extension == ".txt":
+        return content.decode("utf-8", errors="ignore")
+    try:
+        reader = PdfReader(io.BytesIO(content))
+        return "\n".join(page.extract_text() or "" for page in reader.pages)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Could not read PDF resume.") from exc
+def embed_text(text_value:str) -> list[float]:
+    vector = np.zeros(EMBEDDING_DIMENSIONS, dtype=float)
+    tokens = re.findall(r"[a-zA-Z]+", )
+
+    print(tokens)
+    for token in tokens:
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        print(digest)
+        index = int(digest[:8], base=16) % EMBEDDING_DIMENSIONS
+        vector[index] += 1
+        print(vector)
+
+    norm = math.sqrt(float(np.dot(vector, vector)))
+    if norm == 0:
+        return [0.0]
+    print(len[round(float(value / norm), 6)])

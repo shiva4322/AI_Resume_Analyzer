@@ -174,3 +174,107 @@ def score_resume(
         jd_skills: set[str],
         semantic_similarity: float,
 ) -> dict[str, float]:
+    skill_score = round((len(matched_skills) / len(jd_skills)) * 100, 2) if jd_skills else 0.0
+    semantic_score = round(max(0.0, semantic_similarity) * 100, 2)
+    # print(skill_score, semantic_score)
+    experience_terms = {"project", "internship", "built", "developed", "deployed", "database", "api"}
+    experience_score = round(
+        len([term for term in experience_terms if term in resume_text.lower()]) / len(experience_terms) * 100,
+        2,
+    )
+    formatting_checks = [
+        "@" in resume_text,
+        bool(re.search(r"\bskills?\b", resume_text, re.IGNORECASE)),
+        bool(re.search(r"\beducation\b", resume_text, re.IGNORECASE)),
+        bool(re.search(r"\b(project|experience|internship)\b", resume_text, re.IGNORECASE)),
+    ]
+    formatting_score = round((sum(formatting_checks) / len(formatting_checks)) * 100, 2)
+    final_score = round(
+        skill_score * 0.40
+        + semantic_score * 0.30
+        + experience_score * 0.20
+        + formatting_score * 0.10,
+        2,
+    )
+    return {
+        "skill_match": skill_score,
+        "semantic_similarity": semantic_score,
+        "experience_relevance": experience_score,
+        "formatting_completeness": formatting_score,
+        "final_score": final_score,
+    }
+
+
+def suggestions_for(missing_skills: list[str], semantic_similarity: float) -> list[str]:
+    suggestions = [f"Add {skill} if you have practical experience with it." for skill in missing_skills[:5]]
+    if semantic_similarity < 0.55:
+        suggestions.append("Rewrite project bullets using language closer to the job description.")
+    return suggestions or ["Strong match. Add quantified impact to stand out."]
+
+
+@app.get("/")
+def health_check() -> dict[str, str]:
+    return {"message": "Phase 4 semantic API is running", "database": engine.dialect.name}
+
+
+@app.post("/api/analyze", response_model=AnalysisResponse)
+async def analyze_resume(
+        resume: UploadFile = File(...),
+        job_description: str = Form(""),
+        db: Session = Depends(get_db),
+) -> Analysis:
+    if not job_description.strip():
+        raise HTTPException(status_code=400, detail="Job description cannot be empty.")
+
+    resume_text = clean_text(await parse_resume(resume))
+    if len(resume_text) < 40:
+        raise HTTPException(status_code=400, detail="Resume is too short to analyze.")
+
+    resume_skills = set(extract_skills(resume_text))
+    jd_skills = set(extract_skills(job_description))
+    matched_skills = sorted(resume_skills.intersection(jd_skills))
+    missing_skills = sorted(jd_skills.difference(resume_skills))
+    resume_embedding = embed_text(resume_text)
+    jd_embedding = embed_text(job_description)
+    semantic_similarity = cosine_similarity(resume_embedding, jd_embedding)
+    breakdown = score_resume(resume_text, job_description, matched_skills, jd_skills, semantic_similarity)
+
+    analysis = Analysis(
+        resume_filename=resume.filename or "resume",
+        match_score=round(breakdown["final_score"]),
+        semantic_similarity=semantic_similarity,
+        matched_skills=matched_skills,
+        missing_skills=missing_skills,
+        suggestions=suggestions_for(missing_skills, semantic_similarity),
+        score_breakdown=breakdown,
+        embedding=resume_embedding,
+        resume_text=resume_text,
+        job_description=clean_text(job_description),
+    )
+    db.add(analysis)
+    db.commit()
+    db.refresh(analysis)
+    return analysis
+
+
+@app.get("/api/analyses", response_model=list[AnalysisResponse])
+def list_analyses(db: Session = Depends(get_db)) -> list[Analysis]:
+    return db.query(Analysis).order_by(Analysis.id.desc()).all()
+
+
+@app.get("/api/analyses/{analysis_id}", response_model=AnalysisResponse)
+def get_analysis(analysis_id: int, db: Session = Depends(get_db)) -> Analysis:
+    analysis = db.get(Analysis, analysis_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail="Analysis not found.")
+    return analysis
+
+
+@app.delete("/api/analyses/{analysis_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_analysis(analysis_id: int, db: Session = Depends(get_db)) -> None:
+    analysis = db.get(Analysis, analysis_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail="Analysis not found.")
+    db.delete(analysis)
+    db.commit()
+
